@@ -510,3 +510,18 @@ test('"they gave me back" on an expense: into the cash wallet, not income, edite
   s = (await app.call('GET', `/summary?month=${today.slice(0, 7)}`)).data;
   assert.equal(s.expense, 20000);
 });
+
+test('phone line: reset the site password (caller ID), typed twice; then log in with phone + new password', async () => {
+  const { app } = await ready();
+  const key = (await app.call('GET', '/settings')).data.ivr_key;
+  const base = { key, ApiPhone: '0583206823', ApiCallId: 'r1' };
+  assert.match(await ivr(app, { ...base, m0: '9' }), /=r0,no,12,4,/);
+  assert.match(await ivr(app, { ...base, m0: '9', r0: '5555' }), /=s0,/);
+  assert.match(await ivr(app, { ...base, m0: '9', r0: '5555', s0: '5556' }), /לא זהות.*=m1,/);
+  const ok = { ...base, m0: '9', r0: '5555', s0: '5556', m1: '9', r1: '8642', s1: '8642' };
+  assert.match(await ivr(app, ok), /הסיסמה עודכנה.*=m2,/);
+  assert.match(await ivr(app, ok), /=m2,/); // a retried request does nothing more
+  app.setToken(null);
+  assert.equal((await app.call('POST', '/auth/login', { login: '0583206823', password: '1234' })).status, 401);
+  assert.equal((await app.call('POST', '/auth/login', { login: '0583206823', password: '8642' })).status, 200);
+});

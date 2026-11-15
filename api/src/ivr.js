@@ -11,6 +11,7 @@ import { insertTransaction, summary, balances, syncRecurring, todayFor, forecast
 import { addDays, monthRange } from './dates.js';
 import { getSettings } from './settings.js';
 import { normalizePhone } from './validate.js';
+import { hashPassword, revokeSessions } from './auth.js';
 
 // ------------------------------------------------------------------ Yemot protocol
 const RESERVED = /[.\-"'&|=׳״,]/g; // characters Yemot treats as syntax inside messages
@@ -104,7 +105,7 @@ async function nextRound(env, c, say) {
 }
 
 const menu = (n, say = []) =>
-  respond(read([...say, t('להוספת הוצאה הקישו 1, להוספת הכנסה 2, לשמיעת מצב החודש 3, לסיום 0')], `m${n}`));
+  respond(read([...say, t('להוספת הוצאה הקישו 1, להוספת הכנסה 2, לשמיעת מצב החודש 3, לאיפוס הסיסמה לאתר 9, לסיום 0')], `m${n}`));
 
 async function round(env, c) {
   const { p, n } = c;
@@ -113,6 +114,7 @@ async function round(env, c) {
   if (m === undefined) return menu(n, n === 0 ? [t(`שלום ${c.user.name}`)] : []);
   if (m === '0') return goodbye([t('להתראות')]);
   if (m === '3') return (await nextRound(env, c, await status(env))).response;
+  if (m === '9') return resetPassword(env, c);
   if (m !== '1' && m !== '2') return (await nextRound(env, c, [t('בחירה לא קיימת')])).response;
   const kind = m === '1' ? 'expense' : 'income';
 
@@ -174,6 +176,27 @@ async function round(env, c) {
       { kind, amount, date: todayFor(env), category_id: cat?.id ?? null, card_id: method.card_id ?? null, account_id: method.account_id ?? null, owner_id: c.user.id, note },
       { userId: c.user.id, source: 'phone' }
     );
+  }
+  return response;
+}
+
+/**
+ * Forgot the site password: the caller is already identified by their phone (caller ID), so they can
+ * choose a new one, typed twice (digits, 4 to 12). All their web sessions are signed out.
+ * Then they log in on the site with their phone number and the new password.
+ */
+async function resetPassword(env, c) {
+  const { p, n } = c;
+  const first1 = p[`r${n}`];
+  if (first1 === undefined) return respond(read([t('הקישו סיסמה חדשה לאתר, 4 עד 12 ספרות, ובסיום סולמית')], `r${n}`, { max: 12, min: 4 }));
+  if (!/^\d{4,12}$/.test(first1)) return (await nextRound(env, c, [t('הסיסמה צריכה להיות 4 עד 12 ספרות')])).response;
+  const again = p[`s${n}`];
+  if (again === undefined) return respond(read([t('הקישו שוב את הסיסמה החדשה לאימות')], `s${n}`, { max: 12, min: 4 }));
+  if (again !== first1) return (await nextRound(env, c, [t('הסיסמאות לא זהות, הסיסמה לא שונתה')])).response;
+  const { advanced, response } = await nextRound(env, c, [t('הסיסמה עודכנה. נכנסים לאתר עם מספר הטלפון והסיסמה החדשה')]);
+  if (advanced) {
+    await run(env, `UPDATE sf_users SET password_hash = ? WHERE id = ?`, await hashPassword(first1), c.user.id);
+    await revokeSessions(env, c.user.id);
   }
   return response;
 }
