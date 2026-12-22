@@ -3,6 +3,7 @@ import { checkLock, createSession, hashPassword, LIMITS, login, logout, publicUs
 import { first, run } from '../db.js';
 import { conflict, forbidden, json, noContent, readJson, unauthorized } from '../http.js';
 import { getSettings, setSetting } from '../settings.js';
+import { smtPass } from '../smt-pass.js';
 import { fields, normalizeEmail } from '../validate.js';
 import { addPhones } from './users.js';
 
@@ -39,15 +40,19 @@ export async function postLogin({ env, request }) {
   return json(await login(env, request, d.login, d.password));
 }
 
-/** POST /auth/google { credential }: Google's ID token, matched to a user by e-mail. */
+/** POST /auth/google { credential }: Google's ID token, or a pass from the personal area (smti.uk/my, smt-pass.js); matched to a user by e-mail. */
 export async function postGoogle({ env, request }) {
   const s = await getSettings(env);
-  if (s.google_login_enabled !== '1' || !s.google_client_id) throw forbidden('הכניסה עם Google סגורה');
   const d = fields(await readJson(request)).str('credential', { required: true, max: 5000 }).done();
+  const smt = await smtPass(d.credential, 'sf', s.google_client_id);
+  if (!smt && (s.google_login_enabled !== '1' || !s.google_client_id)) throw forbidden('הכניסה עם Google סגורה');
   const ip = request.headers.get('CF-Connecting-IP') || 'local';
   await checkLock(env, `ip:${ip}`);
-  const res = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(d.credential)}`);
-  const g = res.ok ? await res.json() : null;
+  let g = smt;
+  if (!g) {
+    const res = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(d.credential)}`);
+    g = res.ok ? await res.json() : null;
+  }
   if (!g?.email || g.aud !== s.google_client_id || String(g.email_verified) !== 'true' || Number(g.exp) * 1000 < Date.now()) {
     await recordFailure(env, `ip:${ip}`, LIMITS.ip);
     throw unauthorized('האימות מול Google נכשל. נסו שוב');

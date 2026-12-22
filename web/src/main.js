@@ -76,6 +76,18 @@ function App() {
   `;
 }
 
-render(html`<${App} />`, document.getElementById('app'));
+// Straight from the personal area (smti.uk/my), whose link ends with #smt: its one-minute pass is the login. Anything that fails leaves the usual login.
+async function smtEnter() {
+  if (location.hash !== '#smt') return;
+  history.replaceState(null, '', location.pathname + location.search);
+  if (hasToken()) return;
+  try {
+    const r = await fetch('/my/api/pass', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ to: 'sf' }), signal: AbortSignal.timeout(8000) });
+    const { pass } = await r.json();
+    if (pass) setToken((await api.post('/auth/google', { credential: pass })).token);
+  } catch { /* the usual login */ }
+}
+
+smtEnter().then(() => render(html`<${App} />`, document.getElementById('app')));
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
